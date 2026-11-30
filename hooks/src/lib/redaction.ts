@@ -6,7 +6,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { validateViaAPI } from './api';
+import { type InputKind, validateViaAPI } from './api';
 import { debug } from './audit';
 import { PIIScanner } from './scanner';
 import type { BlockDetector, EntityMatch, ScanResult } from './types';
@@ -48,14 +48,34 @@ export type UnifiedScanResult = ScanResult & {
   detector?: BlockDetector;
 };
 
-export function scanText(text: string): UnifiedScanResult {
+/**
+ * Entity types found by guessing from language, not by an exact shape. In a
+ * command or tool input they fire on syntax (`git log --format='%an` was a
+ * PERSON, `90 days ago` a DATE_TIME) and blocked harmless commands.
+ */
+const GUESSED_TYPES = new Set(['PERSON', 'DATE_TIME', 'LOCATION', 'NRP', 'ORGANIZATION']);
+
+/**
+ * Scan text for sensitive data. `kind` says what it is: a command or a tool's
+ * input is judged on secrets and exact PII only, by Tower and by the local
+ * fallback alike.
+ */
+export function scanText(text: string, kind: InputKind = 'prompt'): UnifiedScanResult {
+  const result = scanTextAll(text, kind);
+  if (kind === 'prompt') return result;
+  const entities = result.entities.filter((e) => !GUESSED_TYPES.has(e.type));
+  if (entities.length === result.entities.length) return result;
+  return { ...result, entities, detector: entities.length > 0 ? result.detector : undefined };
+}
+
+function scanTextAll(text: string, kind: InputKind): UnifiedScanResult {
   if (!text || text.length > MAX_SCAN_SIZE) {
     return { entities: [], scanTimeMs: 0, source: 'local' };
   }
 
   // Try API first
   const start = performance.now();
-  const apiResult = validateViaAPI(text);
+  const apiResult = validateViaAPI(text, undefined, kind);
 
   if (apiResult && !apiResult.passed && apiResult.entities && apiResult.entities.length > 0) {
     const entities: EntityMatch[] = apiResult.entities.map((e) => ({

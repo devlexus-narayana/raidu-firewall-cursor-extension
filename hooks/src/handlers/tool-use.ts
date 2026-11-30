@@ -111,7 +111,7 @@ export function handlePreToolUse(event: HookEvent): HookResponse {
   // Scan Shell/Bash commands for secrets + exfiltration
   if ((tool === 'Shell' || tool === 'Bash') && input.command) {
     incStat('totalScans');
-    const scan = scanText(input.command as string);
+    const scan = scanText(input.command as string, 'command');
     const { entities } = scan;
     if (entities.length > 0) {
       incStat('piiFound', entities.length);

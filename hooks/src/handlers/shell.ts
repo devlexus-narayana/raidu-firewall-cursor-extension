@@ -44,7 +44,7 @@ export function handleBeforeShellExecution(event: HookEvent): HookResponse {
   }
   const readsSecrets = blockShellReadOfSecrets(event, 'beforeShellExecution', cmd);
   if (readsSecrets) return readsSecrets;
-  const scan = scanText(cmd);
+  const scan = scanText(cmd, 'command');
   const { entities } = scan;
   if (entities.length > 0) {
     incStat('commandsBlocked');

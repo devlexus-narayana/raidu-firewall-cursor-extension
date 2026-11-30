@@ -34,7 +34,7 @@ export function handleBeforeMCPExecution(event: HookEvent): HookResponse {
       `Blocked MCP tool ${event.tool_name}. Its input uses a value Raidu Firewall blocked earlier (${reused.join(', ')}).`,
     );
   }
-  const scan = scanText(inputStr);
+  const scan = scanText(inputStr, 'tool_input');
   const { entities } = scan;
   if (entities.length > 0) {
     incStat('commandsBlocked');
