@@ -5,7 +5,8 @@
  * @-mentions, pastes from the editor (shown as `.env(1-8)`) or uploads as an
  * attachment path; the prompt text alone does not contain it, so scanning only
  * the text let `.env` content and uploaded credentials reach the model
- * (RAI-4807 #8, #10).
+ * (RAI-4807 #8, #10). A file the prompt only names in plain text is looked up
+ * and decided on before the agent can read it (RAI-5021).
  */
 
 import * as path from 'node:path';
@@ -20,6 +21,7 @@ import {
 import { isImagePath, readTextForScan } from '../lib/content';
 import { allow, denyPrompt, ids } from '../lib/helpers';
 import { scanImageFile } from '../lib/image-scan';
+import { findMentionedFiles, isDataFile } from '../lib/mentioned-files';
 import { classifySensitiveFile } from '../lib/policy';
 import {
   copyToClipboard,
@@ -27,11 +29,13 @@ import {
   formatEntities,
   redactText,
   type ScanFile,
+  scanFileContent,
   scanTextLocal,
   scanTextWithFiles,
 } from '../lib/redaction';
 import { reportBlock, reportScanBlockIfUnrecorded } from '../lib/report';
-import type { HookEvent, HookResponse } from '../lib/types';
+import { checkFileForSecrets, scanSecrets } from '../lib/secret-scan';
+import type { EntityMatch, HookEvent, HookResponse } from '../lib/types';
 
 /** Attachments read per prompt, and bytes per attachment. */
 const MAX_ATTACHMENTS = 20;
@@ -209,6 +213,11 @@ export function handleBeforeSubmitPrompt(event: HookEvent): HookResponse {
     );
   }
 
+  // 4. A file the prompt names in plain text ("read customer_data.txt"): the
+  //    agent would read it next. Decide on its content now (RAI-5021).
+  const named = blockNamedFile(event, prompt, attachments);
+  if (named) return named;
+
   audit({
     event: 'beforeSubmitPrompt',
     action: 'allowed',
@@ -219,4 +228,88 @@ export function handleBeforeSubmitPrompt(event: HookEvent): HookResponse {
     ...ids(event),
   });
   return allow();
+}
+
+/**
+ * Block the prompt when a file it names holds sensitive data. Only the name
+ * was typed, so the content has not reached the model and the chat is not
+ * marked blocked; the values are remembered so a later read of the file is
+ * blocked too (secret-scan.ts).
+ *
+ * - Files protected by name are left to the read hooks.
+ * - Data and documents (.txt, .csv, .json, ...) and files whose name suggests
+ *   secrets get the full scan, as an attachment would.
+ * - Anything else, source code above all, gets the secrets-only scan: PII
+ *   detection misfires on code (RAI-1893).
+ */
+function blockNamedFile(
+  event: HookEvent,
+  prompt: string,
+  attachments: Array<{ file_path?: string }>,
+): HookResponse | null {
+  const roots = event.workspace_roots?.length
+    ? event.workspace_roots
+    : [process.env.CURSOR_PROJECT_DIR || process.cwd()];
+  const attached = new Set(attachments.map((a) => a.file_path as string));
+  for (const filePath of findMentionedFiles(prompt, roots, attached)) {
+    if (isImagePath(filePath)) continue;
+    const hit = classifySensitiveFile(filePath);
+    if (hit?.mode === 'block') continue;
+    const fileName = path.basename(filePath);
+    const fullScan = hit?.mode === 'inspect' || isDataFile(filePath);
+
+    let entities: EntityMatch[] = [];
+    let reportUnrecorded: (() => void) | null = null;
+    if (fullScan) {
+      const read = readTextForScan(filePath, MAX_ATTACHMENT_BYTES);
+      if (!read.ok || !read.text.trim()) continue;
+      const scan = scanFileContent(fileName, read.text);
+      // The PII scan has no rule for some secrets (an AWS secret key): add them.
+      const known = scan.entities.map((e) => e.value).filter(Boolean);
+      const extra = scanSecrets(read.text, filePath).filter((s) => !known.some((k) => k.includes(s.value)));
+      entities = [...scan.entities, ...extra];
+      reportUnrecorded = () =>
+        scan.entities.length > 0
+          ? reportScanBlockIfUnrecorded(event, scan, { event: 'beforeSubmitPrompt' })
+          : reportBlock(event, {
+              event: 'beforeSubmitPrompt',
+              kind: 'sensitive_data',
+              detector: 'local',
+              entityTypes: extra.map((e) => e.type),
+              rule: 'secrets_in_named_file',
+              fileName,
+            });
+    } else {
+      const r = checkFileForSecrets(filePath);
+      if (!r.block || r.entities.length === 0) continue;
+      entities = r.entities;
+      reportUnrecorded = () =>
+        reportBlock(event, {
+          event: 'beforeSubmitPrompt',
+          kind: 'sensitive_data',
+          detector: 'local',
+          entityTypes: entities.map((e) => e.type),
+          rule: 'secrets_in_named_file',
+          fileName,
+        });
+    }
+    if (entities.length === 0) continue;
+
+    incStat('piiFound', entities.length);
+    incStat('promptsBlocked');
+    rememberBlockedValues(entities);
+    audit({
+      event: 'beforeSubmitPrompt',
+      action: 'blocked',
+      reason: 'sensitive_data_in_named_file',
+      filePath,
+      entities: entitySummary(entities),
+      ...ids(event),
+    });
+    reportUnrecorded();
+    return denyPrompt(
+      `${fileName}, named in your prompt, contains ${formatEntities(entities)}, and the agent is not allowed to read it. Remove the sensitive data from the file, or ask without needing its contents.`,
+    );
+  }
+  return null;
 }

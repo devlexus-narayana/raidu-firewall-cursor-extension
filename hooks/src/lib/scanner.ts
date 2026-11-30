@@ -133,11 +133,13 @@ const PATTERNS: PatternDef[] = [
 // ---------------------------------------------------------------------------
 
 export class PIIScanner {
-  scan(text: string): ScanResult {
+  /** @param only scan for these entity types alone (default: all). */
+  scan(text: string, only?: ReadonlySet<string>): ScanResult {
     const start = performance.now();
     const raw: EntityMatch[] = [];
 
     for (const p of PATTERNS) {
+      if (only && !only.has(p.type)) continue;
       p.regex.lastIndex = 0;
       let m: RegExpExecArray | null;
       // biome-ignore lint/suspicious/noAssignInExpressions: standard regex exec loop

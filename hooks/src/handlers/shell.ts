@@ -8,6 +8,7 @@ import { allow, deny, ids } from '../lib/helpers';
 import { entitySummary, formatEntities, scanText, scanTextLocal } from '../lib/redaction';
 import { reportBlock, reportScanBlockIfUnrecorded } from '../lib/report';
 import type { HookEvent, HookResponse } from '../lib/types';
+import { blockShellReadOfSecrets } from './tool-use';
 
 // ---------------------------------------------------------------------------
 // Exfiltration patterns (same as tool-use, needed for shell handler)
@@ -41,6 +42,8 @@ export function handleBeforeShellExecution(event: HookEvent): HookResponse {
     });
     return deny(`Blocked command. It uses a value Raidu Firewall blocked earlier (${reused.join(', ')}).`);
   }
+  const readsSecrets = blockShellReadOfSecrets(event, 'beforeShellExecution', cmd);
+  if (readsSecrets) return readsSecrets;
   const scan = scanText(cmd);
   const { entities } = scan;
   if (entities.length > 0) {
