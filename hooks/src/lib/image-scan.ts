@@ -106,6 +106,13 @@ export function resolveToolPath(filePath: string, cwd?: string, roots?: string[]
   return path.resolve(filePath);
 }
 
+/** Cursor's copy of a chat image: image-<uuid>.png, Screenshot_...-<uuid>.png. */
+const CHAT_IMAGE_NAME = /(^|[-_])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpe?g|gif|webp)$/i;
+
+export function isSavedChatImage(filePath: string): boolean {
+  return CHAT_IMAGE_NAME.test(path.basename(filePath));
+}
+
 /** An image the agent is about to read: Tower's image scan decides (RAI-4807 #10). */
 export function blockImageRead(
   event: HookEvent,
@@ -124,7 +131,16 @@ export function blockImageRead(
   incStat('commandsBlocked');
   // The image came with the user's message: that conversation now holds it.
   markConversationBlocked(event.conversation_id, ['IMAGE_SENSITIVE_DATA']);
-  audit({ event: hookEvent, action: 'blocked', filePath, reason: 'sensitive_data_in_image', ...ids(event) });
+  // A chat image went to the model with the prompt; this block only stops a
+  // second copy. Say so, or the Activity panel reads as if it was protected.
+  const sent = isSavedChatImage(filePath);
+  audit({
+    event: hookEvent,
+    action: sent ? 'blocked_already_sent' : 'blocked',
+    filePath,
+    reason: sent ? 'sensitive_data_in_image_sent_with_prompt' : 'sensitive_data_in_image',
+    ...ids(event),
+  });
   // Tower recorded the violation when it scanned the image; nothing to report.
   return deny(
     `Blocked reading the image ${path.basename(filePath)}: it contains sensitive data. Remove or redact it, and start a new chat.`,

@@ -24,11 +24,24 @@
     leak_detected: 'badge-orange',
     secret_written: 'badge-orange',
     leak_in_response: 'badge-orange',
+    blocked_value_in_response: 'badge-orange',
+    image_sensitive_data_sent: 'badge-orange',
+    blocked_already_sent: 'badge-orange',
+    data_blocked: 'badge-red',
     logged: 'badge-green',
   };
 
+  // Wording where the raw action name would mislead or read poorly.
+  const BADGE_LABEL: Record<string, string> = {
+    blocked_already_sent: 'blocked · already sent',
+    image_sensitive_data_sent: 'image data sent',
+    blocked_value_in_response: 'blocked value in response',
+  };
+
   $: icon = ICON_MAP[entry.event] || '\uD83D\uDCCB';
-  $: badgeClass = BADGE_CLASS[entry.action] || 'badge-green';
+  // An action without a colour is not known to be safe: never show it green.
+  $: badgeClass = BADGE_CLASS[entry.action] || 'badge-orange';
+  $: badgeLabel = BADGE_LABEL[entry.action] || entry.action.replace(/_/g, ' ');
   $: expanded = $openItems[index] || false;
 
   function toggle() {
@@ -107,7 +120,7 @@
         {#if subtitle(entry)}
           <span class="event-subtitle">{subtitle(entry)}</span>
         {/if}
-        <span class="badge {badgeClass}">{entry.action.replace(/_/g, ' ')}</span>
+        <span class="badge {badgeClass}">{badgeLabel}</span>
       </div>
     </div>
   </div>
