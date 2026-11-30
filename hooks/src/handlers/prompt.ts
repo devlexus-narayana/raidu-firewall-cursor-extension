@@ -231,10 +231,13 @@ export function handleBeforeSubmitPrompt(event: HookEvent): HookResponse {
 }
 
 /**
- * Block the prompt when a file it names holds sensitive data. Only the name
- * was typed, so the content has not reached the model and the chat is not
- * marked blocked; the values are remembered so a later read of the file is
- * blocked too (secret-scan.ts).
+ * Block the prompt when a file it names holds sensitive data. The values are
+ * remembered so a later read of the file is blocked too (secret-scan.ts).
+ *
+ * The chat is blocked as well, although only the name was typed. Cursor
+ * keeps the blocked prompt and sends it as history with the next one, so a
+ * plain "hello" afterwards had the agent carry out the blocked request: it
+ * read the file and showed the secrets in it.
  *
  * - Files protected by name are left to the read hooks.
  * - Data and documents (.txt, .csv, .json, ...) and files whose name suggests
@@ -298,6 +301,10 @@ function blockNamedFile(
     incStat('piiFound', entities.length);
     incStat('promptsBlocked');
     rememberBlockedValues(entities);
+    markConversationBlocked(
+      event.conversation_id,
+      entities.map((e) => e.type),
+    );
     audit({
       event: 'beforeSubmitPrompt',
       action: 'blocked',
@@ -308,7 +315,7 @@ function blockNamedFile(
     });
     reportUnrecorded();
     return denyPrompt(
-      `${fileName}, named in your prompt, contains ${formatEntities(entities)}, and the agent is not allowed to read it. Remove the sensitive data from the file, or ask without needing its contents.`,
+      `${fileName}, named in your prompt, contains ${formatEntities(entities)}, and the agent is not allowed to read it. Remove the sensitive data from the file, or ask without needing its contents. ${NEW_CHAT_HINT}`,
     );
   }
   return null;
