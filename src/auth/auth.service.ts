@@ -32,6 +32,13 @@ export interface UserProfile {
 
 let _profile: UserProfile | undefined;
 
+/**
+ * This extension's id, publisher.name. Tower addresses the login callback to
+ * it: the editor delivers a deep link only to the extension its authority
+ * names, and a build published under another publisher has another id.
+ */
+let _extensionId = 'raidu.raidu-firewall';
+
 export function getProfile(): UserProfile | undefined {
   return _profile;
 }
@@ -46,7 +53,7 @@ export async function login(): Promise<void> {
   const apiBase = settings.getApiBase();
   // tool=cursor records the pairing against the Cursor entry in Tower's tool
   // registry, which is what Connect your tools reads to show it as connected.
-  const loginUrl = `${apiBase}/login?ide_callback=cursor&tool=cursor&state=${_pendingState}`;
+  const loginUrl = `${apiBase}/login?ide_callback=cursor&tool=cursor&state=${_pendingState}&ide_extension=${encodeURIComponent(_extensionId)}`;
 
   await vscode.env.openExternal(vscode.Uri.parse(loginUrl));
 
@@ -282,6 +289,7 @@ export function watchTokenFile(context: vscode.ExtensionContext): void {
 // ---------------------------------------------------------------------------
 
 export function registerUriHandler(context: vscode.ExtensionContext): void {
+  _extensionId = context.extension.id;
   context.subscriptions.push(
     vscode.window.registerUriHandler({
       handleUri(uri: vscode.Uri) {
